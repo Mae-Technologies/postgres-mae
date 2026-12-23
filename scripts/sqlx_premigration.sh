@@ -105,6 +105,8 @@ _env_vars=(
   APP_USER
   APP_USER_PWD
 
+  QUEUE_USER_PWD
+
   TABLE_PROVISIONER_USER
   TABLE_PROVISIONER_PWD
 
@@ -168,11 +170,12 @@ sync_role_passwords_local() {
     ;;
   esac
 
-  local super_pwd app_pwd migrator_pwd provisioner_pwd
+  local super_pwd app_pwd migrator_pwd provisioner_pwd queue_pwd
   super_pwd="$(sql_escape_literal "${SUPERUSER_PWD}")"
   app_pwd="$(sql_escape_literal "${APP_USER_PWD}")"
   migrator_pwd="$(sql_escape_literal "${MIGRATOR_PWD}")"
   provisioner_pwd="$(sql_escape_literal "${TABLE_PROVISIONER_PWD}")"
+  queue_pwd="$(sql_escape_literal "${QUEUE_USER_PWD}")"
 
   log_info "Syncing role passwords via local socket"
   if ! psql_local_super postgres "ALTER ROLE ${SUPERUSER} PASSWORD '${super_pwd}';"; then
@@ -181,6 +184,7 @@ sync_role_passwords_local() {
   fi
 
   psql_local_super postgres "ALTER ROLE ${APP_USER} PASSWORD '${app_pwd}';" || true
+  psql_local_super postgres "ALTER ROLE queue PASSWORD '${queue_pwd}';" || true
   psql_local_super postgres "ALTER ROLE ${MIGRATOR_USER} PASSWORD '${migrator_pwd}';" || true
   psql_local_super postgres "ALTER ROLE ${TABLE_PROVISIONER_USER} PASSWORD '${provisioner_pwd}';" || true
   log_ok "Role passwords reconciled via local socket"
@@ -245,6 +249,14 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${TABLE_PROVISIONER_USER}') THEN
     CREATE ROLE ${TABLE_PROVISIONER_USER} LOGIN;
   END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'queue_user') THEN
+    CREATE ROLE queue_user NOLOGIN;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'queue') THEN
+    CREATE ROLE queue LOGIN;
+  END IF;
 END
 \$\$;
 "
@@ -253,8 +265,10 @@ super_pwd="$(sql_escape_literal "${SUPERUSER_PWD}")"
 app_pwd="$(sql_escape_literal "${APP_USER_PWD}")"
 migrator_pwd="$(sql_escape_literal "${MIGRATOR_PWD}")"
 provisioner_pwd="$(sql_escape_literal "${TABLE_PROVISIONER_PWD}")"
+queue_pwd="$(sql_escape_literal "${QUEUE_USER_PWD}")"
 psql_super_db "${APP_DB_NAME}" "ALTER ROLE ${SUPERUSER} PASSWORD '${super_pwd}';"
 psql_super_db "${APP_DB_NAME}" "ALTER ROLE ${APP_USER} PASSWORD '${app_pwd}';"
+psql_super_db "${APP_DB_NAME}" "ALTER ROLE queue PASSWORD '${queue_pwd}';"
 psql_super_db "${APP_DB_NAME}" "ALTER ROLE ${MIGRATOR_USER} PASSWORD '${migrator_pwd}';"
 psql_super_db "${APP_DB_NAME}" "ALTER ROLE ${TABLE_PROVISIONER_USER} PASSWORD '${provisioner_pwd}';"
 log_ok "LOGIN roles ensured"
@@ -387,6 +401,23 @@ END
 \$\$;
 "
 
+psql_super_db "${APP_DB_NAME}" "
+DO \$\$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_auth_members m
+    JOIN pg_roles r_role   ON r_role.oid = m.roleid
+    JOIN pg_roles r_member ON r_member.oid = m.member
+    WHERE r_role.rolname = 'queue_user'
+      AND r_member.rolname = 'queue'
+  ) THEN
+    GRANT queue_user TO queue;
+  END IF;
+END
+\$\$;
+"
+
 log_ok "Memberships granted"
 
 # -----------------------------------------------------------------------------
@@ -398,6 +429,7 @@ ALTER ROLE ${SUPERUSER} SET search_path = test, ${SEARCH_PATH}, mae, public;
 ALTER ROLE ${MIGRATOR_USER} SET search_path = test, ${SEARCH_PATH};
 ALTER ROLE ${TABLE_PROVISIONER_USER} SET search_path = test, ${SEARCH_PATH};
 ALTER ROLE ${APP_USER} SET search_path = test, ${SEARCH_PATH};
+ALTER ROLE queue SET search_path = test, ${SEARCH_PATH};
 "
 log_ok "Search_path's set"
 

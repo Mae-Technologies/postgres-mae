@@ -80,6 +80,7 @@ _env_vars=(
   SUPERUSER SUPERUSER_PWD
   MIGRATOR_USER MIGRATOR_PWD
   APP_USER APP_USER_PWD
+  QUEUE_USER_PWD
   TABLE_PROVISIONER_USER TABLE_PROVISIONER_PWD
 )
 
@@ -138,7 +139,7 @@ tests_failed_role=""
 set +e
 
 # Order matters: migrator has broadest permissions, app is tightest.
-for role_label in "SUPERUSER" "MIGRATOR_USER" "TABLE_PROVISIONER_USER" "APP_USER"; do
+for role_label in "SUPERUSER" "MIGRATOR_USER" "TABLE_PROVISIONER_USER" "APP_USER" "QUEUE"; do
   case "${role_label}" in
   SUPERUSER)
     run_pgtap_as "admin" "${SUPERUSER}" "${SUPERUSER_PWD}" "/workspace/tests"
@@ -154,6 +155,10 @@ for role_label in "SUPERUSER" "MIGRATOR_USER" "TABLE_PROVISIONER_USER" "APP_USER
     ;;
   TABLE_PROVISIONER_USER)
     run_pgtap_as "table_creator" "${TABLE_PROVISIONER_USER}" "${TABLE_PROVISIONER_PWD}" "/workspace/tests/app_migrator_table_creator"
+    rc=$?
+    ;;
+  QUEUE)
+    run_pgtap_as "queue" "queue" "${QUEUE_USER_PWD}" "/workspace/tests/queue"
     rc=$?
     ;;
   *)

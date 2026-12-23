@@ -51,6 +51,9 @@ services:
       APP_USER: "app"
       APP_USER_PWD: "secret"
 
+      # Password for LOGIN role queue (inherits NOLOGIN queue_user).
+      QUEUE_USER_PWD: "queue_secret"
+
       TABLE_PROVISIONER_USER: "table_provisioner"
       TABLE_PROVISIONER_PWD: "provisioner_secret"
       SEARCH_PATH: "app"

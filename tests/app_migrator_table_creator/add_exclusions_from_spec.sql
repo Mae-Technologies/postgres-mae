@@ -6,8 +6,10 @@ DECLARE
     tname text;
     full_table text;
     excl_spec jsonb;
+    kind text;
+    doc_name text;
 BEGIN
-    RETURN NEXT plan(11);
+    RETURN NEXT plan(32);
 
     excl_spec := '[
       {
@@ -117,6 +119,106 @@ BEGIN
         ),
         '%exclusion column not found in table%',
         'unknown exclusion column is rejected');
+
+    ---------------------------------------------------------------------------
+    -- 5. Paystub, invoice, and purchase: a reversed row does not hold doc_ref.
+    -- The exclusion is created before posting_status exists; adding the column
+    -- rewrites the predicate. A non-reversed row still conflicts.
+    ---------------------------------------------------------------------------
+    FOREACH kind IN ARRAY ARRAY['paystub', 'invoice', 'purchase']
+    LOOP
+        SELECT 'tmp_' || kind || '_' || substring(md5(gen_random_uuid()::text), 1, 8) INTO tname;
+        full_table := format('test.%I', tname);
+        doc_name := kind || '-DOC';
+
+        PERFORM app.create_table_from_spec(format('{
+          "table_name": "test.%s",
+          "columns": [
+            {"name": "doc_ref", "type": "TEXT", "nullable": false}
+          ]
+        }', tname)::jsonb);
+
+        excl_spec := format('[
+          {
+            "name": "%s_doc_ref_active",
+            "using": "GIST",
+            "where": "status <> ''deleted''",
+            "elements": [
+              {"column": "sys_client", "op_class": "gist_int4_ops", "with": "="},
+              {"column": "doc_ref", "op_class": "gist_text_ops", "with": "="}
+            ]
+          }
+        ]', kind)::jsonb;
+
+        RETURN NEXT lives_ok(
+            format('SELECT app.add_exclusions_from_spec(''test.%s'', %L::jsonb);', tname, excl_spec::text),
+            kind || ' doc_ref exclusion added before posting_status exists'
+        );
+
+        RETURN NEXT lives_ok(
+            format(
+                'INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref)
+                 VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, %L);',
+                full_table, doc_name
+            ),
+            kind || ' active doc_ref inserts'
+        );
+
+        RETURN NEXT throws_like(
+            format(
+                'INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref)
+                 VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, %L);',
+                full_table, doc_name
+            ),
+            '%exclusion%',
+            kind || ' duplicate active doc_ref is rejected'
+        );
+
+        RETURN NEXT lives_ok(
+            format(
+                'SELECT app.add_column_from_spec(''{"table_name":"test.%s","column":{"name":"posting_status","type":"TEXT","nullable":false,"default":"active"}}''::jsonb);',
+                tname
+            ),
+            kind || ' posting_status column added'
+        );
+
+        PERFORM app.apply_table_acl(
+            format('test.%s', tname),
+            ARRAY['doc_ref', 'posting_status'],
+            ARRAY['doc_ref', 'posting_status'],
+            false
+        );
+
+        RETURN NEXT ok(
+            (SELECT pg_get_constraintdef(c.oid) ILIKE '%posting_status%'
+             FROM pg_constraint c
+             JOIN pg_class r ON r.oid = c.conrelid
+             JOIN pg_namespace n ON n.oid = r.relnamespace
+             WHERE n.nspname = 'test'
+               AND r.relname = tname
+               AND c.contype = 'x'),
+            kind || ' exclusion treats reversed as not an active doc_ref'
+        );
+
+        RETURN NEXT lives_ok(
+            format(
+                'INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                 VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, %L, ''reversed'');',
+                full_table, doc_name
+            ),
+            kind || ' reversed row does not block the active doc_ref'
+        );
+
+        RETURN NEXT throws_like(
+            format(
+                'INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                 VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, %L, ''active'');',
+                full_table, doc_name
+            ),
+            '%exclusion%',
+            kind || ' non-reversed row still blocks the same doc_ref'
+        );
+    END LOOP;
 
     RETURN QUERY SELECT * FROM finish();
 END;
