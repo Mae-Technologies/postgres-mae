@@ -1,6 +1,6 @@
 -- Connected as the app login (inherits app_user), not as superuser.
 BEGIN;
-SELECT plan(7);
+SELECT plan(8);
 
 SELECT throws_ok(
     $q$ INSERT INTO app.journal (sys_client, status, created_by, updated_by, doc_ref)
@@ -47,6 +47,12 @@ SELECT lives_ok(
         SET name = 'Cash on hand', code = 1001, type_id = 2, gifi = 1001, updated_by = 1
         WHERE sys_client = 1 $q$,
     'app can still update account name, code, type, and gifi'
+);
+
+SELECT lives_ok(
+    $q$ INSERT INTO app.paystub_intake (sys_client, status, created_by, updated_by, note)
+        VALUES (1, 'active', 1, 1, 'intake') $q$,
+    'app can insert the queue service intake'
 );
 
 SELECT * FROM finish();

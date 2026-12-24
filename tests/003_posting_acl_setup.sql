@@ -36,6 +36,11 @@ SELECT app.create_table_from_spec($spec$
 $spec$::jsonb);
 SELECT app.reapply_posting_acl('app.account');
 
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.paystub_intake","columns":[{"name":"note","type":"TEXT","nullable":true}]}'::jsonb
+);
+SELECT app.reapply_posting_acl('app.paystub_intake');
+
 INSERT INTO app.journal (sys_client, status, created_by, updated_by, doc_ref)
 VALUES (1, 'active', 1, 1, 'J-1');
 
