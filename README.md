@@ -12,7 +12,7 @@
 postgres-mae provisions a fully configured PostgreSQL database suitable for Mae-Technologies microservices:
 
 - **Schemas** — sets up the `app` (application objects) and `mae` (internal system objects) schemas
-- **Role model** — creates four NOLOGIN permission roles that map cleanly to service principals
+- **Role model** — creates NOLOGIN permission roles, including `queue_user`, that map cleanly to service principals
 - **SQL functions** — installs a suite of safe DDL and ACL helpers (`create_table_from_spec`, `apply_table_acl`, and more)
 - **DDL guard** — an event trigger blocks raw `CREATE TABLE`; all tables must be created via `create_table_from_spec`
 - **DELETE guard** — a row-level trigger blocks direct `DELETE`; records must be retired by setting `status = 'deleted'` or `status = 'archived'`
@@ -22,14 +22,15 @@ postgres-mae provisions a fully configured PostgreSQL database suitable for Mae-
 
 ## Role model
 
-postgres-mae defines four NOLOGIN roles. Application login users are created separately and granted membership in the appropriate role.
+postgres-mae defines NOLOGIN roles. Application login users are created separately and granted membership in the appropriate role.
 
 | Role | Purpose | Permitted operations |
 |---|---|---|
 | `app_owner` | Schema owner | Full DDL on the `app` schema |
 | `app_migrator` | sqlx migration runner | `create_table_from_spec`, `CREATE INDEX`, `CREATE SEQUENCE` |
 | `table_creator` | Runtime table provisioning | `create_table_from_spec` only |
-| `app_user` | Application CRUD | `SELECT`, `INSERT`, `UPDATE` (no `DELETE`, no DDL) |
+| `app_user` | Application CRUD | `SELECT`, `INSERT`, `UPDATE` (no `DELETE`, no DDL). No `INSERT` or `UPDATE` on posting tables |
+| `queue_user` | Posting writes | `SELECT`, `INSERT`, `UPDATE` on posting tables, and `UPDATE` of account balance columns. No `DELETE`, no DDL |
 
 Login roles are created by `scripts/sqlx_premigration.sh` and inherit from these permission roles:
 
@@ -37,6 +38,7 @@ Login roles are created by `scripts/sqlx_premigration.sh` and inherit from these
 |---|---|---|
 | `db_migrator` (`MIGRATOR_USER`) | `app_migrator` | premigration script |
 | `app` (`APP_USER`) | `app_user` | premigration script |
+| `queue` | `queue_user` | premigration script. Login name is `queue` |
 | `table_provisioner` (`TABLE_PROVISIONER_USER`) | `table_creator` | premigration script (optional) |
 
 ---
@@ -53,6 +55,7 @@ services:
       APP_DB_NAME: my_db
       APP_USER: app
       APP_USER_PWD: secret
+      QUEUE_USER_PWD: queue_secret
       MIGRATOR_USER: db_migrator
       MIGRATOR_PWD: migrator_secret
       SUPERUSER: postgres
@@ -85,6 +88,7 @@ All variables are read from the environment (or from `.env` when running scripts
 | `MIGRATOR_PWD` | `migrator_secret` | Password for `MIGRATOR_USER`. |
 | `APP_USER` | `app` | Login role for the application (inherits `app_user`). |
 | `APP_USER_PWD` | `secret` | Password for `APP_USER`. |
+| `QUEUE_USER_PWD` | `queue_secret` | Password for the `queue` login (inherits `queue_user`). The login name is `queue` and is not configurable. Required; the premigration script does not invent or print it. |
 | `TABLE_PROVISIONER_USER` | `table_provisioner` | Optional login role for runtime table creation (inherits `table_creator`). |
 | `TABLE_PROVISIONER_PWD` | `provisioner_secret` | Password for `TABLE_PROVISIONER_USER`. |
 | `PG_TEST_LOG` | _(unset)_ | Set to any value to stream Postgres logs to stdout (pgTAP container only). |
@@ -120,9 +124,9 @@ SELECT app.create_table_from_spec('{
 
 ### `app.apply_table_acl(p_table_name text, p_insertable_columns text[], p_updatable_columns text[]) → void`
 
-Applies column-level ACLs to a table for `app_user`. Safe to re-run (idempotent). Use this in a later migration to harden a table — for example, to make certain columns insert-only by omitting them from the updatable list.
+Applies column-level ACLs to a table for `app_user` and, on posting tables, `queue_user`. Safe to re-run (idempotent). Use this in a later migration to harden a table — for example, to make certain columns insert-only by omitting them from the updatable list.
 
-Revokes all existing privileges from `PUBLIC` and `app_user`, then grants `SELECT`, guarded `DELETE` (trigger fires immediately), column-scoped `INSERT`, and column-scoped `UPDATE`. Also updates the immutable-column policy in `mae._table_column_policies`.
+Revokes all existing privileges from `PUBLIC` and `app_user`, then grants `SELECT`, guarded `DELETE` (trigger fires immediately), column-scoped `INSERT`, and column-scoped `UPDATE`. Posting tables (`journal`, `general_ledger`, `paystub`, `invoice`, `purchase`, `inventory_balance`, widget and intake tables, `batch_ready_line`) keep `SELECT` for `app_user` and grant `INSERT` and `UPDATE` to `queue_user` instead. `app.account` stays updatable for name, code, type, and GIFI; `UPDATE` of `balance_details`, `opening_balance_details`, and `opening_balance_set` is granted to `queue_user` only. Also updates the immutable-column policy in `mae._table_column_policies`.
 
 ---
 
@@ -203,7 +207,7 @@ docker logs -f "$CID"
 
 The container exits after completing the test suite. Review the output for `pgTAP tests passed` or `PGTAP TESTS FAILED`.
 
-Tests are run against four principals — `app_owner`, `app_migrator`, `app_user`, and `table_creator` — to verify that role boundaries are correctly enforced.
+Tests are run against `app_owner`, `app_migrator`, `app_user`, `queue`, and `table_creator` to verify that role boundaries are correctly enforced.
 
 ---
 

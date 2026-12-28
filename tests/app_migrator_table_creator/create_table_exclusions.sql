@@ -6,7 +6,7 @@ DECLARE
     tname text;
     full_table text;
 BEGIN
-    RETURN NEXT plan(16);
+    RETURN NEXT plan(24);
 
     -- Generate a random table name in test schema
     SELECT 'tmp_excl_' || substring(md5(gen_random_uuid()::text), 1, 8) INTO tname;
@@ -220,6 +220,108 @@ BEGIN
                 VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''alpha'');', full_table),
         '%conflicting key value violates exclusion constraint%',
         'second active row with same key is still rejected while first remains active');
+
+    ---------------------------------------------------------------------------
+    -- 13. doc_ref exclusion: posting_status = reversed is not an active key.
+    -- A non-doc_ref exclusion is left unchanged.
+    ---------------------------------------------------------------------------
+    SELECT 'tmp_excl_' || substring(md5(gen_random_uuid()::text), 1, 8) INTO tname;
+    full_table := format('test.%I', tname);
+
+    PERFORM app.create_table_from_spec(format('{
+      "table_name": "test.%s",
+      "columns": [
+        {"name": "doc_ref", "type": "TEXT", "nullable": false},
+        {"name": "posting_status", "type": "TEXT", "nullable": false, "default": "active"}
+      ],
+      "exclusions": [
+        {
+          "name": "doc_ref_active",
+          "using": "GIST",
+          "where": "status <> ''deleted''",
+          "elements": [
+            {"column": "sys_client", "op_class": "gist_int4_ops", "with": "="},
+            {"column": "doc_ref", "op_class": "gist_text_ops", "with": "="}
+          ]
+        }
+      ]
+    }', tname)::jsonb);
+
+    RETURN NEXT ok(
+        (SELECT pg_get_constraintdef(c.oid)
+         FROM pg_constraint c
+         JOIN pg_class r ON r.oid = c.conrelid
+         JOIN pg_namespace n ON n.oid = r.relnamespace
+         WHERE c.conname = 'doc_ref_active'
+           AND n.nspname = 'test'
+           AND r.relname = tname) ILIKE '%posting_status%',
+        'doc_ref exclusion ignores reversed posting_status');
+
+    RETURN NEXT lives_ok(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''DOC-1'', ''active'');', full_table),
+        'first active doc_ref inserts');
+
+    RETURN NEXT throws_like(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''DOC-1'', ''active'');', full_table),
+        '%exclusion%',
+        'non-reversed duplicate doc_ref is rejected');
+
+    RETURN NEXT lives_ok(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''DOC-1'', ''reversed'');', full_table),
+        'reversed row does not hold the active doc_ref');
+
+    RETURN NEXT throws_like(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''DOC-1'', ''reversal'');', full_table),
+        '%exclusion%',
+        'reversal row still holds the active doc_ref');
+
+    RETURN NEXT lives_ok(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, doc_ref, posting_status)
+                VALUES (1, ''deleted'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''DOC-1'', ''active'');', full_table),
+        'deleted row still does not hold the active doc_ref');
+
+    SELECT 'tmp_excl_' || substring(md5(gen_random_uuid()::text), 1, 8) INTO tname;
+    full_table := format('test.%I', tname);
+
+    PERFORM app.create_table_from_spec(format('{
+      "table_name": "test.%s",
+      "columns": [
+        {"name": "label", "type": "TEXT", "nullable": false},
+        {"name": "posting_status", "type": "TEXT", "nullable": false, "default": "active"}
+      ],
+      "exclusions": [
+        {
+          "name": "label_not_doc_ref",
+          "using": "GIST",
+          "where": "status <> ''deleted''",
+          "elements": [
+            {"column": "sys_client", "op_class": "gist_int4_ops", "with": "="},
+            {"column": "label", "op_class": "gist_text_ops", "with": "="}
+          ]
+        }
+      ]
+    }', tname)::jsonb);
+
+    RETURN NEXT ok(
+        (SELECT pg_get_constraintdef(c.oid)
+         FROM pg_constraint c
+         JOIN pg_class r ON r.oid = c.conrelid
+         JOIN pg_namespace n ON n.oid = r.relnamespace
+         WHERE c.conname = 'label_not_doc_ref'
+           AND n.nspname = 'test'
+           AND r.relname = tname) NOT ILIKE '%posting_status%',
+        'non-doc_ref exclusion does not mention posting_status');
+
+    RETURN NEXT throws_like(
+        format('INSERT INTO %s (sys_client, status, comment, tags, sys_detail, created_by, updated_by, label, posting_status)
+                VALUES (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''same'', ''active''),
+                       (1, ''active'', NULL, ''{}''::jsonb, ''{}''::jsonb, 1, 1, ''same'', ''reversed'');', full_table),
+        '%exclusion%',
+        'reversed does not release a non-doc_ref exclusion');
 
     RETURN QUERY SELECT * FROM finish();
 END;
