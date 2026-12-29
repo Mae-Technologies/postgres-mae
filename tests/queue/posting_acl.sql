@@ -1,6 +1,6 @@
 -- Connected as the queue login (inherits queue_user), not as superuser.
 BEGIN;
-SELECT plan(10);
+SELECT plan(17);
 
 SELECT is(current_user, 'queue', 'connected as queue');
 
@@ -57,6 +57,49 @@ SELECT throws_ok(
     'P0001',
     'Privilege changes ("GRANT") not allowed for role "queue".app',
     'queue cannot GRANT on journal'
+);
+
+SELECT lives_ok(
+    $q$ SELECT name FROM app.staff_contractor $q$,
+    'queue can SELECT staff'
+);
+
+SELECT lives_ok(
+    $q$ SELECT name FROM app.client $q$,
+    'queue can SELECT a client'
+);
+
+SELECT lives_ok(
+    $q$ SELECT name FROM app.operation_model $q$,
+    'queue can SELECT an operation template'
+);
+
+SELECT throws_matching(
+    $q$ INSERT INTO app.vendor (sys_client, status, created_by, updated_by, name)
+        VALUES (1, 'active', 1, 1, 'Nope') $q$,
+    'permission denied',
+    'queue cannot INSERT a vendor'
+);
+
+SELECT lives_ok(
+    $q$ UPDATE app.account SET updated_by = 1 WHERE sys_client = 1 $q$,
+    'queue can stamp updated_by on account'
+);
+
+SELECT lives_ok(
+    $q$ UPDATE app.journal_number_counter
+        SET last_number = last_number + 1
+        WHERE sys_client = 1 $q$,
+    'queue can allocate the next journal number'
+);
+
+SELECT lives_ok(
+    $q$ INSERT INTO app.journal_number_counter (
+            sys_client, status, last_number, comment, tags, sys_detail, created_by, updated_by
+        ) VALUES (
+            2, 'active', 1, NULL, '{}'::jsonb, '{}'::jsonb, 1, 1
+        ) $q$,
+    'queue can insert a journal number counter'
 );
 
 SELECT * FROM finish();

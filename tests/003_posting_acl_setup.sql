@@ -52,6 +52,25 @@ INSERT INTO app.account (
     1, 1000, 'Cash', '{}'::jsonb, '{}'::jsonb, 1000, false
 );
 
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.staff_contractor","columns":[{"name":"name","type":"TEXT","nullable":true}]}'::jsonb
+);
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.client","columns":[{"name":"name","type":"TEXT","nullable":true}]}'::jsonb
+);
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.vendor","columns":[{"name":"name","type":"TEXT","nullable":true}]}'::jsonb
+);
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.operation_model","columns":[{"name":"name","type":"TEXT","nullable":true}]}'::jsonb
+);
+SELECT app.create_table_from_spec(
+    '{"table_name":"app.journal_number_counter","columns":[{"name":"last_number","type":"INTEGER","nullable":false,"default":0}]}'::jsonb
+);
+
+INSERT INTO app.journal_number_counter (sys_client, status, created_by, updated_by, last_number)
+VALUES (1, 'active', 1, 1, 6);
+
 SELECT has_table('app', 'journal', 'journal exists for posting ACL tests');
 SELECT has_table('app', 'account', 'account exists for posting ACL tests');
 
