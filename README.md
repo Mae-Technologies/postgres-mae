@@ -30,7 +30,7 @@ postgres-mae defines NOLOGIN roles. Application login users are created separate
 | `app_migrator` | sqlx migration runner | `create_table_from_spec`, `CREATE INDEX`, `CREATE SEQUENCE` |
 | `table_creator` | Runtime table provisioning | `create_table_from_spec` only |
 | `app_user` | Application CRUD | `SELECT`, `INSERT`, `UPDATE` (no `DELETE`, no DDL). No `INSERT` or `UPDATE` on posting tables |
-| `queue_user` | Posting writes | `SELECT`, `INSERT`, `UPDATE` on posting tables, and `UPDATE` of account balance columns. No `DELETE`, no DDL |
+| `queue_user` | Posting writes | `SELECT`, `INSERT`, `UPDATE` on posting tables. `SELECT` on staff, client, vendor, and operation templates. `INSERT` and `UPDATE` on journal and invoice number counters. `UPDATE` of account balance columns and `updated_by`. No `INSERT` or `UPDATE` on those templates. No `DELETE`, no DDL |
 
 Login roles are created by `scripts/sqlx_premigration.sh` and inherit from these permission roles:
 
@@ -126,7 +126,7 @@ SELECT app.create_table_from_spec('{
 
 Applies column-level ACLs to a table for `app_user` and, on posting tables, `queue_user`. Safe to re-run (idempotent). Use this in a later migration to harden a table — for example, to make certain columns insert-only by omitting them from the updatable list.
 
-Revokes all existing privileges from `PUBLIC` and `app_user`, then grants `SELECT`, guarded `DELETE` (trigger fires immediately), column-scoped `INSERT`, and column-scoped `UPDATE`. Posting tables (`journal`, `general_ledger`, `paystub`, `invoice`, `purchase`, `inventory_balance`, widget and intake tables, `batch_ready_line`) keep `SELECT` for `app_user` and grant `INSERT` and `UPDATE` to `queue_user` instead. `app.account` stays updatable for name, code, type, and GIFI; `UPDATE` of `balance_details`, `opening_balance_details`, and `opening_balance_set` is granted to `queue_user` only. Also updates the immutable-column policy in `mae._table_column_policies`.
+Revokes all existing privileges from `PUBLIC` and `app_user`, then grants `SELECT`, guarded `DELETE` (trigger fires immediately), column-scoped `INSERT`, and column-scoped `UPDATE`. Posting tables (`journal`, `general_ledger`, `paystub`, `invoice`, `purchase`, `inventory_balance`, widget instance tables, `batch_ready_line`) keep `SELECT` for `app_user` and grant `INSERT` and `UPDATE` to `queue_user` instead. `app.account` stays updatable for name, code, type, and GIFI; `UPDATE` of `balance_details`, `opening_balance_details`, `opening_balance_set`, and `updated_by` is granted to `queue_user`. The queue login can `SELECT` staff, client, vendor, vendor division, and widget or operation templates, and it can allocate journal and invoice numbers. It cannot insert or update those templates. Also updates the immutable-column policy in `mae._table_column_policies`.
 
 ---
 
